@@ -299,3 +299,56 @@
     }
     }
     ```
+- **-GET Available Slots**: `/api/psychologists/9/available-slots?date=2026-03-09`
+    Response:
+    ```Json
+    {
+    "date": "2026-03-09",
+    "slots": [],
+    "message": "Psikoloğun bu gün için çalışma saati bulunmuyor."
+    }
+    ```
+
+
+
+
+
+
+
+- **GET Psychologist Profile**: `/api/psychologists/profile`
+    Header:
+    ```Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6Mywicm9sZSI6InVzZXIiLCJpYXQiOjE3NzIyMjY2MjUsImV4cCI6MTc3MjIyNzUyNX0.pwdGCds_fid2Tq8tUZnCZv4AzR_qzD_tEkppr7RPe2Q```
+    Response:
+    ```Json
+    {
+    "success": true,
+    "message": "Başarılı",
+    "data": {
+        "user_id": 9,
+        "full_name": "Dr. Ayşe Kaya",
+        "email": "ayse@platform.com",
+        "phone": "05301234567",
+        "avatar_url": null,
+        "profile_id": 1,
+        "title": "Uzman Klinisyen Psikolog",
+        "license_number": "PSK-2024-001",
+        "years_of_experience": 8,
+        "education": "Boğaziçi Üniversitesi Psikoloji",
+        "approach": "Bilişsel Davranışçı Terapi",
+        "languages": "Türkçe, İngilizce",
+        "session_duration_min": 50,
+        "session_price": "500.00",
+        "currency": "TRY",
+        "online_session": 1,
+        "in_person_session": 1,
+        "office_address": null,
+        "approval_date": null,
+        "rating_avg": "4.80",
+        "rating_count": 24,
+        "specializations": []
+    }
+    }
+    ```
+
+
+
