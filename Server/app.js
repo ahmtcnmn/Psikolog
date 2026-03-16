@@ -12,9 +12,9 @@ import { fileURLToPath } from "url";
 
 import errorHandler from "./src/middleware/errorHandler.js";
 import logger from "./src/utils/logger.js";
-import authRouter from "./src/routes/auth.js";
-import psychologistRouter from "./src/routes/psychologist.js";
-
+import authRouter from "./src/routes/authRoutes.js";
+import psychologistRouter from "./src/routes/psychologistRoutes.js";
+import appintmentRouter from "./src/routes/appointmentRoutes.js";
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -59,6 +59,7 @@ app.get("/api/health", (req, res) =>
 );
 app.use("/api/auth", authRouter);
 app.use("/api/psychologists",psychologistRouter); 
+app.use("/api/appointments",appintmentRouter);
 
 // ── 404 — tüm route'lardan sonra ──────────
 app.use((req, res) => {

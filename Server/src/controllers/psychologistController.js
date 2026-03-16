@@ -145,105 +145,92 @@ export const getPsychologist = async (req, res, next) => {
     }
 };
 export const getAvailableSlots = async (req, res, next) => {
+  // 1. Tarih query'den al, validate et -OK
+  // 2. Psikolog profili + session_duration_min'i al -OK
+  // 3. O günün müsaitliğini al (day_of_week = new Date(date).getDay()) -OK
+  // 4. unavailable_dates tablosunda o gün bloke mi kontrol et -OK
+  // 5. appointments tablosundan o günün onaylı randevularını al -OK
+  // 6. start_time → end_time arası session_duration_min dakikalık slotlara böl
+  // 7. Dolu slotları çıkar, boş slotları dön
   try {
     const { id } = req.params; // URL'den gelen psikolog user_id [cite: 156]
     const { date } = req.query; // Örn: ?date=2026-03-03 [cite: 156]
 
-    // 1. Tarih query'den al, validate et [cite: 158]
     if (!date) {
       throw ApiError.badRequest('Lütfen geçerli bir tarih belirtin (Örn: ?date=2026-03-03)');
     }
 
-    const targetDate = new Date(date);
-    if (isNaN(targetDate.getTime())) {
-      throw ApiError.badRequest('Geçersiz tarih formatı.');
-    }
-    const dayOfWeek = targetDate.getDay(); // 0: Pazar, 1: Pazartesi ... 6: Cumartesi
-
-    // 2. Psikolog profili ve session_duration_min'i al [cite: 159]
-    // Tabloda süre kolonu yoksa varsayılan 45 dk kullanmak için COALESCE ekledik [cite: 170]
-    const [profiles] = await db.execute(
-      'SELECT COALESCE(session_duration_min, 45) as duration FROM psychologist_profiles WHERE user_id = ?',
+    const [[psychologist]] = await db.execute(
+      `SELECT id,session_duration_min FROM psychologist_profiles WHERE user_id= ? AND is_approved=1`,
       [id]
     );
-
-    if (profiles.length === 0) {
-      throw ApiError.notFound('Psikolog profili bulunamadı.');
+    if (!psychologist) {
+      throw ApiError.notFound('Psikolog bulunamadı veya onaylanmamış.');
     }
-    const duration = profiles[0].duration;
-
-    // 3. unavailable_dates tablosunda o gün bloke mi kontrol et [cite: 161]
-    const [unavailable] = await db.execute(
-      'SELECT id FROM unavailable_dates WHERE psychologist_id = ? AND date = ?',
-      [id, date]
+    // O tarihte bloke mi kontrol et
+    const [blocked] = await db.execute(
+      `SELECT * FROM unavailable_dates WHERE psychologist_id = ? AND date = ?`,
+      [psychologist.id, date]
     );
-
-    if (unavailable.length > 0) {
-      // O gün tamamen kapalıysa boş slot döneriz
+    if (blocked.length) {
       return res.status(200).json({ date, slots: [], message: 'Psikolog bu tarihte müsait değil (Bloke gün).' });
     }
+    const dayOfWeek = new Date(date).getDay();
 
-    // 4. O günün müsaitliğini al (day_of_week) [cite: 160]
-    const [schedules] = await db.execute(
-      'SELECT start_time, end_time FROM availability_schedules WHERE psychologist_id = ? AND day_of_week = ?',
-      [id, dayOfWeek]
+    const [[schedules]] = await db.execute(
+      `SELECT start_time, end_time FROM availability_schedules 
+      WHERE psychologist_id = ? AND day_of_week = ? AND is_active = 1`,
+      [psychologist.id, dayOfWeek]
     );
-
-    if (schedules.length === 0) {
-      return res.status(200).json({ date, slots: [], message: 'Psikoloğun bu gün için çalışma saati bulunmuyor.' });
+    if (!schedules) {
+      return success(res, { date, slots: [] }, "Psikolog bu gün çalışmıyor");
     }
 
-    const schedule = schedules[0]; // Örn: 09:00:00 - 17:00:00
+    let slots = [];
 
-    // 5. appointments tablosundan o günün onaylı (ve bekleyen) randevularını al [cite: 162]
-    const [appointments] = await db.execute(
-      `SELECT session_date FROM appointments 
-       WHERE psychologist_id = ? AND DATE(session_date) = ? AND status IN ('confirmed', 'pending')`,
-      [id, date]
-    );
-
-    // Dolu saatleri "09:00" formatında bir diziye alıyoruz ki eşleştirmek kolay olsun
-    const bookedTimes = appointments.map(app => {
-      const d = new Date(app.session_date);
-      return d.toTimeString().slice(0, 5); 
-    });
-
-    // 6 & 7. Start'tan End'e kadar sürelere böl ve dolu olanları işaretle [cite: 163, 164]
-    const slots = [];
-    let current = new Date(`${date}T${schedule.start_time}`);
-    const end = new Date(`${date}T${schedule.end_time}`);
+    // "2026-03-10T09:00" gibi bir Date objesi oluştur
+    let current = new Date(`${date}T${schedules.start_time}`);
+    const end   = new Date(`${date}T${schedules.end_time}`);
+    const duration = psychologist.session_duration_min; // 50
 
     while (current < end) {
-      // Mevcut saate 'duration' ekleyerek slotun bitiş saatini bul
-      const slotEnd = new Date(current.getTime() + duration * 60000); 
+      // Bu slot'un bitiş zamanı
+      const slotEnd = new Date(current.getTime() + duration * 60000);
       
+      // Bitiş zamanı çalışma saatini aşmıyorsa ekle
       if (slotEnd <= end) {
-        const startTimeString = current.toTimeString().slice(0, 5);
-        const endTimeString = slotEnd.toTimeString().slice(0, 5);
-        
-        // Bu başlangıç saati dolu listemizde var mı?
-        const isAvailable = !bookedTimes.includes(startTimeString);
-
         slots.push({
-          start: startTimeString,
-          end: endTimeString,
-          available: isAvailable
+          start: current.toTimeString().slice(0, 5),  // "09:00"
+          end: slotEnd.toTimeString().slice(0, 5),    // "09:50"
         });
       }
-      current = slotEnd; // Bir sonraki slota geçmek için mevcut zamanı güncelle
+      
+      // Bir sonraki slota geç
+      current = slotEnd;
     }
 
-    // Başarılı yanıt dön [cite: 31]
-    res.status(200).json({
-      success: true,
-      date,
-      duration,
-      slots
-    });
+    const [appointments] = await db.execute(
+      `SELECT TIME_FORMAT(start_datetime, '%H:%i') AS start_time
+        FROM appointments
+        WHERE psychologist_id = ?
+        AND DATE(start_datetime) = ?
+        AND status IN ('pending', 'confirmed')`,
+      [psychologist.id, date]
+    );
+
+    const bookedTimes = appointments.map(a => a.start_time);
+    
+    slots = slots.map(slot => ({
+      ...slot,
+      available: !bookedTimes.includes(slot.start)
+    }));
+
+    success(res, { date, slots });
+
 
   } catch (error) {
     next(error); // Hata varsa 4 parametreli errorHandler'a gönder [cite: 78, 170]
-  }
+   }
 };
 export const getMyProfile = async (req, res) => {
   try {
